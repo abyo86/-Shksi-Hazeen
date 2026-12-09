@@ -150,6 +150,7 @@ class MainActivity : Activity() {
                             status.text = "تم تسجيل الخروج"
                         })
                         status.text = "تگدر هسه تنشر فيديو"
+                        loadVideos()
                     }
                 }
             } catch (e: Exception) {
@@ -326,7 +327,7 @@ class MainActivity : Activity() {
                     .url("${BuildConfig.SUPABASE_URL}/storage/v1/object/sign/posts/$encoded")
                     .post(body)
                     .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
-                    .header("Authorization", "Bearer ${BuildConfig.SUPABASE_PUBLISHABLE_KEY}")
+                    .header("Authorization", "Bearer $token")
                     .header("Content-Type", "application/json")
                     .build()
                 client.newCall(request).execute().use { response ->
