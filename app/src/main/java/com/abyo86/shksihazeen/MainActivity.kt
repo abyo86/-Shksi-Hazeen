@@ -112,7 +112,8 @@ class MainActivity : Activity() {
         panel.addView(password)
         panel.addView(action("تسجيل الدخول") {
             signIn(email.text.toString().trim(), password.text.toString())
-        })        panel.addView(action("إنشاء حساب جديد") {
+        })
+        panel.addView(action("إنشاء حساب جديد") {
             signUp(email.text.toString().trim(), password.text.toString())
         })
     }
