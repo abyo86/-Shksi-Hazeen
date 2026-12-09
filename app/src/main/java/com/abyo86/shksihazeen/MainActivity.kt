@@ -75,7 +75,7 @@ class MainActivity : Activity() {
         root.addView(title("شكسي حزين", 30f))
         root.addView(title("أهلاً وسهلاً بكم", 19f))
         root.addView(action("تحديث المكتبة") { loadVideos() })
-        root.addView(action("دخول المدير / لوحة النشر") { toggleAdminPanel(root) })
+        root.addView(action("تسجيل الدخول / إنشاء حساب") { toggleAdminPanel(root) })
         adminPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(adminPanel)
         status = title("جاري تحميل المكتبة...", 15f)
@@ -94,9 +94,9 @@ class MainActivity : Activity() {
             return
         }
         if (accessToken != null) {
-            panel.addView(title("أنت داخل بحساب المدير", 16f))
+            panel.addView(title("أنت مسجّل دخولك", 16f))
             panel.addView(action("اختيار فيديو ورفعه") { chooseVideo() })
-            panel.addView(action("تسجيل خروج المدير") {
+            panel.addView(action("تسجيل الخروج") {
                 accessToken = null
                 selectedVideo = null
                 panel.removeAllViews()
@@ -104,14 +104,16 @@ class MainActivity : Activity() {
             })
             return
         }
-        val email = field("البريد الإلكتروني للمدير")
+        val email = field("البريد الإلكتروني")
         email.inputType = 33
-        val password = field("كلمة مرور المدير", true)
-        panel.addView(title("دخول المدير فقط", 18f))
+        val password = field("كلمة المرور", true)
+        panel.addView(title("دخول أو إنشاء حساب", 18f))
         panel.addView(email)
         panel.addView(password)
         panel.addView(action("تسجيل الدخول") {
             signIn(email.text.toString().trim(), password.text.toString())
+        })        panel.addView(action("إنشاء حساب جديد") {
+            signUp(email.text.toString().trim(), password.text.toString())
         })
     }
 
@@ -120,7 +122,7 @@ class MainActivity : Activity() {
             status.text = "اكتب البريد وكلمة المرور"
             return
         }
-        status.text = "جاري تسجيل دخول المدير..."
+        status.text = "جاري تسجيل الدخول..."
         worker.execute {
             try {
                 val body = JSONObject().put("email", email).put("password", password)
@@ -133,13 +135,13 @@ class MainActivity : Activity() {
                     .build()
                 client.newCall(request).execute().use { response ->
                     val raw = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) throw Exception("بيانات الدخول غير صحيحة أو حساب المدير غير موجود")
+                    if (!response.isSuccessful) throw Exception("بيانات الدخول غير صحيحة")
                     val token = JSONObject(raw).optString("access_token")
-                    if (token.isBlank()) throw Exception("تعذر الحصول على جلسة المدير")
+                    if (token.isBlank()) throw Exception("تعذر الحصول على جلسة الحساب")
                     runOnUiThread {
                         accessToken = token
                         adminPanel?.removeAllViews()
-                        adminPanel?.addView(title("تم تسجيل دخول المدير", 16f))
+                        adminPanel?.addView(title("تم تسجيل الدخول بنجاح", 16f))
                         adminPanel?.addView(action("اختيار فيديو ورفعه") { chooseVideo() })
                         adminPanel?.addView(action("تسجيل خروج المدير") {
                             accessToken = null
@@ -147,7 +149,7 @@ class MainActivity : Activity() {
                             adminPanel?.removeAllViews()
                             status.text = "تم تسجيل الخروج"
                         })
-                        status.text = "تقدر هسه تنشر من لوحة المدير"
+                        status.text = "تگدر هسه تنشر فيديو"
                     }
                 }
             } catch (e: Exception) {
@@ -156,6 +158,49 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun signUp(email: String, password: String) {
+        if (email.isBlank() || password.length < 6) {
+            status.text = "اكتب بريدك وكلمة مرور من 6 أحرف على الأقل"
+            return
+        }
+        status.text = "جاري إنشاء الحساب..."
+        worker.execute {
+            try {
+                val body = JSONObject().put("email", email).put("password", password)
+                    .toString().toRequestBody("application/json".toMediaType())
+                val request = Request.Builder()
+                    .url("${BuildConfig.SUPABASE_URL}/auth/v1/signup")
+                    .post(body)
+                    .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+                    .header("Content-Type", "application/json")
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) throw Exception("تعذر إنشاء الحساب: تأكد من البريد أو جرّب بريد آخر")
+                    val token = JSONObject(raw).optString("access_token")
+                    if (token.isNotBlank()) {
+                        runOnUiThread {
+                            accessToken = token
+                            adminPanel?.removeAllViews()
+                            adminPanel?.addView(title("تم إنشاء الحساب وتسجيل الدخول", 16f))
+                            adminPanel?.addView(action("اختيار فيديو ورفعه") { chooseVideo() })
+                            adminPanel?.addView(action("تسجيل الخروج") {
+                                accessToken = null
+                                adminPanel?.removeAllViews()
+                                list.removeAllViews()
+                                status.text = "تم تسجيل الخروج"
+                            })
+                            loadVideos()
+                        }
+                    } else {
+                        runOnUiThread { status.text = "تم إنشاء الحساب. افتح بريدك وأكّد الحساب، وبعدها سجّل دخولك." }
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "فشل إنشاء الحساب: ${e.message}" }
+            }
+        }
+    }
     private fun chooseVideo() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -179,7 +224,7 @@ class MainActivity : Activity() {
     private fun uploadVideo(uri: Uri) {
         val token = accessToken
         if (token.isNullOrBlank()) {
-            status.text = "سجل دخول المدير أولاً"
+            status.text = "سجّل دخولك أولاً"
             return
         }
         worker.execute {
@@ -215,6 +260,12 @@ class MainActivity : Activity() {
     }
 
     private fun loadVideos() {
+        val token = accessToken
+        if (token.isNullOrBlank()) {
+            list.removeAllViews()
+            status.text = "سجّل دخولك حتى تشوف الفيديوهات وتنزّلها وتنشر"
+            return
+        }
         status.text = "جاري تحميل المكتبة..."
         list.removeAllViews()
         worker.execute {
@@ -225,7 +276,7 @@ class MainActivity : Activity() {
                     .url("${BuildConfig.SUPABASE_URL}/storage/v1/object/list/posts")
                     .post(body)
                     .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
-                    .header("Authorization", "Bearer ${BuildConfig.SUPABASE_PUBLISHABLE_KEY}")
+                    .header("Authorization", "Bearer $token")
                     .header("Content-Type", "application/json")
                     .build()
                 client.newCall(request).execute().use { response ->
@@ -259,6 +310,11 @@ class MainActivity : Activity() {
     }
 
     private fun downloadVideo(name: String) {
+        val token = accessToken
+        if (token.isNullOrBlank()) {
+            status.text = "سجّل دخولك أولاً"
+            return
+        }
         status.text = "جاري تجهيز رابط التنزيل..."
         worker.execute {
             try {
