@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "295840835637",
+    "project_id": "shksi-hazeen",
+    "storage_bucket": "shksi-hazeen.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:295840835637:android:670b6960b14ed32a56697c",
+        "android_client_info": {
+          "package_name": "com.abyo86.shksihazeen"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDOZneCpBMKcvjIoJT6Wfi8FmiiaaTtml8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
