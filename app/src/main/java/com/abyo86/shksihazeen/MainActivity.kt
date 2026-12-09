@@ -6,17 +6,17 @@ import android.content.Intent
 import android.net.Uri
 import android.graphics.Color
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import org.json.JSONArray
-import org.json.JSONObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.Executors
 
@@ -28,6 +28,9 @@ class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
+    private var accessToken: String? = null
+    private var selectedVideo: Uri? = null
+    private var adminPanel: LinearLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,7 +43,7 @@ class MainActivity : Activity() {
     private fun base(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(24, 24, 24, 24)
+        setPadding(24, 20, 24, 20)
         setBackgroundColor(bg)
     }
 
@@ -49,7 +52,7 @@ class MainActivity : Activity() {
         textSize = size
         setTextColor(white)
         gravity = Gravity.CENTER
-        setPadding(0, 12, 0, 12)
+        setPadding(0, 10, 0, 10)
     }
 
     private fun action(text: String, onTap: () -> Unit): Button = Button(this).apply {
@@ -59,12 +62,23 @@ class MainActivity : Activity() {
         setOnClickListener { onTap() }
     }
 
+    private fun field(hintText: String, password: Boolean = false): EditText = EditText(this).apply {
+        hint = hintText
+        setHintTextColor(Color.LTGRAY)
+        setTextColor(white)
+        textSize = 16f
+        if (password) inputType = 129
+    }
+
     private fun showHome() {
         val root = base()
         root.addView(title("شكسي حزين", 30f))
-        root.addView(title("أهلاً بيك", 20f))
+        root.addView(title("أهلاً وسهلاً بكم", 19f))
         root.addView(action("تحديث المكتبة") { loadVideos() })
-        status = title("جاري تحميل الفيديوهات...", 16f)
+        root.addView(action("دخول المدير / لوحة النشر") { toggleAdminPanel(root) })
+        adminPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(adminPanel)
+        status = title("جاري تحميل المكتبة...", 15f)
         root.addView(status)
         val scroll = ScrollView(this)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -73,21 +87,149 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    private fun toggleAdminPanel(root: LinearLayout) {
+        val panel = adminPanel ?: return
+        if (panel.childCount > 0) {
+            panel.removeAllViews()
+            return
+        }
+        if (accessToken != null) {
+            panel.addView(title("أنت داخل بحساب المدير", 16f))
+            panel.addView(action("اختيار فيديو ورفعه") { chooseVideo() })
+            panel.addView(action("تسجيل خروج المدير") {
+                accessToken = null
+                selectedVideo = null
+                panel.removeAllViews()
+                status.text = "تم تسجيل الخروج"
+            })
+            return
+        }
+        val email = field("البريد الإلكتروني للمدير")
+        email.inputType = 33
+        val password = field("كلمة مرور المدير", true)
+        panel.addView(title("دخول المدير فقط", 18f))
+        panel.addView(email)
+        panel.addView(password)
+        panel.addView(action("تسجيل الدخول") {
+            signIn(email.text.toString().trim(), password.text.toString())
+        })
+    }
+
+    private fun signIn(email: String, password: String) {
+        if (email.isBlank() || password.isBlank()) {
+            status.text = "اكتب البريد وكلمة المرور"
+            return
+        }
+        status.text = "جاري تسجيل دخول المدير..."
+        worker.execute {
+            try {
+                val body = JSONObject().put("email", email).put("password", password)
+                    .toString().toRequestBody("application/json".toMediaType())
+                val request = Request.Builder()
+                    .url("${BuildConfig.SUPABASE_URL}/auth/v1/token?grant_type=password")
+                    .post(body)
+                    .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+                    .header("Content-Type", "application/json")
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) throw Exception("بيانات الدخول غير صحيحة أو حساب المدير غير موجود")
+                    val token = JSONObject(raw).optString("access_token")
+                    if (token.isBlank()) throw Exception("تعذر الحصول على جلسة المدير")
+                    runOnUiThread {
+                        accessToken = token
+                        adminPanel?.removeAllViews()
+                        adminPanel?.addView(title("تم تسجيل دخول المدير", 16f))
+                        adminPanel?.addView(action("اختيار فيديو ورفعه") { chooseVideo() })
+                        adminPanel?.addView(action("تسجيل خروج المدير") {
+                            accessToken = null
+                            selectedVideo = null
+                            adminPanel?.removeAllViews()
+                            status.text = "تم تسجيل الخروج"
+                        })
+                        status.text = "تقدر هسه تنشر من لوحة المدير"
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "فشل الدخول: ${e.message}" }
+            }
+        }
+    }
+
+    private fun chooseVideo() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "video/*"
+        }
+        startActivityForResult(intent, 501)
+    }
+
+    @Deprecated("Deprecated by Android, kept for broad device compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 501 && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            selectedVideo = uri
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            status.text = "تم اختيار الفيديو، جاري رفعه..."
+            uploadVideo(uri)
+        }
+    }
+
+    private fun uploadVideo(uri: Uri) {
+        val token = accessToken
+        if (token.isNullOrBlank()) {
+            status.text = "سجل دخول المدير أولاً"
+            return
+        }
+        worker.execute {
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw Exception("ما كدرنا نقرأ الفيديو")
+                val original = (contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                } ?: "video.mp4")
+                val safeName = original.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val objectName = "${System.currentTimeMillis()}_$safeName"
+                val encoded = URLEncoder.encode(objectName, "UTF-8").replace("+", "%20")
+                val mime = contentResolver.getType(uri) ?: "video/mp4"
+                val request = Request.Builder()
+                    .url("${BuildConfig.SUPABASE_URL}/storage/v1/object/posts/$encoded")
+                    .post(bytes.toRequestBody(mime.toMediaType()))
+                    .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+                    .header("Authorization", "Bearer $token")
+                    .header("Content-Type", mime)
+                    .header("x-upsert", "false")
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw Exception("فشل الرفع (HTTP ${response.code}). راجع صلاحيات التخزين في Supabase.")
+                    runOnUiThread {
+                        status.text = "تم نشر الفيديو بنجاح"
+                        loadVideos()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "فشل رفع الفيديو: ${e.message}" }
+            }
+        }
+    }
+
     private fun loadVideos() {
-        status.text = "جاري تحميل الفيديوهات..."
+        status.text = "جاري تحميل المكتبة..."
         list.removeAllViews()
         worker.execute {
             try {
-                val url = "${BuildConfig.SUPABASE_URL}/storage/v1/object/list/posts"
                 val body = """{"prefix":"","limit":100,"offset":0,"sortBy":{"column":"created_at","order":"desc"}}"""
                     .toRequestBody("application/json".toMediaType())
-                val request = Request.Builder().url(url).post(body)
+                val request = Request.Builder()
+                    .url("${BuildConfig.SUPABASE_URL}/storage/v1/object/list/posts")
+                    .post(body)
                     .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
                     .header("Authorization", "Bearer ${BuildConfig.SUPABASE_PUBLISHABLE_KEY}")
                     .header("Content-Type", "application/json")
                     .build()
                 client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw Exception("تعذر جلب المكتبة (HTTP ${response.code}). تأكد من وجود bucket باسم posts وصلاحيات القراءة.")
+                    if (!response.isSuccessful) throw Exception("HTTP ${response.code}: تأكد من وجود bucket باسم posts وسياسة القراءة")
                     val data = JSONArray(response.body?.string() ?: "[]")
                     runOnUiThread {
                         list.removeAllViews()
@@ -100,9 +242,9 @@ class MainActivity : Activity() {
                                 count++
                                 val row = LinearLayout(this).apply {
                                     orientation = LinearLayout.VERTICAL
-                                    setPadding(8, 12, 8, 12)
+                                    setPadding(8, 10, 8, 10)
                                 }
-                                row.addView(title(name, 16f))
+                                row.addView(title(name, 15f))
                                 row.addView(action("تنزيل الفيديو") { downloadVideo(name) })
                                 list.addView(row)
                             }
@@ -111,9 +253,7 @@ class MainActivity : Activity() {
                     }
                 }
             } catch (e: Exception) {
-                runOnUiThread {
-                    status.text = "ما كدرنا نحمل المكتبة: ${e.message ?: "خطأ اتصال"}"
-                }
+                runOnUiThread { status.text = "تعذر تحميل المكتبة: ${e.message}" }
             }
         }
     }
@@ -122,26 +262,26 @@ class MainActivity : Activity() {
         status.text = "جاري تجهيز رابط التنزيل..."
         worker.execute {
             try {
-                val encoded = name.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
-                val url = "${BuildConfig.SUPABASE_URL}/storage/v1/object/sign/posts/$encoded"
+                val encoded = name.split("/").joinToString("/") {
+                    URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+                }
                 val body = """{"expiresIn":3600}""".toRequestBody("application/json".toMediaType())
-                val request = Request.Builder().url(url).post(body)
+                val request = Request.Builder()
+                    .url("${BuildConfig.SUPABASE_URL}/storage/v1/object/sign/posts/$encoded")
+                    .post(body)
                     .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
                     .header("Authorization", "Bearer ${BuildConfig.SUPABASE_PUBLISHABLE_KEY}")
-                    .header("Content-Type", "application/json").build()
+                    .header("Content-Type", "application/json")
+                    .build()
                 client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw Exception("تعذر إنشاء رابط التنزيل (HTTP ${response.code}). تحقق من صلاحيات bucket posts.")
-                    val json = JSONObject(response.body?.string() ?: "{}")
-                    val signed = json.optString("signedURL")
+                    if (!response.isSuccessful) throw Exception("تعذر إنشاء رابط التنزيل (HTTP ${response.code})")
+                    val signed = JSONObject(response.body?.string() ?: "{}").optString("signedURL")
                     if (signed.isBlank()) throw Exception("لم يصل رابط التنزيل")
                     val full = if (signed.startsWith("http")) signed else BuildConfig.SUPABASE_URL + signed
-                    runOnUiThread {
-                        status.text = "تم تجهيز رابط الفيديو"
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(full)))
-                    }
+                    runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(full))) }
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "فشل التنزيل: ${e.message ?: "خطأ"}" }
+                runOnUiThread { status.text = "فشل التنزيل: ${e.message}" }
             }
         }
     }
